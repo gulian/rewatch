@@ -47,7 +47,7 @@ export default function Calendar() {
       ) : (
         <div className="flex flex-col gap-5 px-4 pt-3.5 pb-4 lg:max-w-3xl lg:px-8">
           {[...groups.entries()].map(([day, eps]) => {
-            const { label, sub, today, daysUntil } = calendarDayLabel(new Date(day))
+            const { label, sub, today, daysUntil } = calendarDayLabel(new Date(`${day}T00:00:00`))
             return (
               <div key={day} className="flex flex-col gap-2.25">
                 <div className="flex items-baseline gap-2 px-1">
