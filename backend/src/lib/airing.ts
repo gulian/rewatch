@@ -37,6 +37,24 @@ export type ExactInstant = { at: Date; source: ExactAirsAtSource }
 /** `EXACT_SOURCES` as SQL literals, for `airs_at_source IN (…)`. */
 const exactSourcesSql = Prisma.join(EXACT_SOURCES.map((s) => Prisma.sql`${s}::"AirsAtSource"`))
 
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * Could an episode dated `airDate` have aired at `at`?
+ *
+ * Providers are matched on season and episode number, and nothing guarantees they
+ * number a season the way TMDB does: one extra episode shifts every one after it
+ * onto its neighbour's instant. The air date is what gives that away.
+ *
+ * `airDate` is the calendar day at UTC midnight. The window leaves room for any
+ * timezone and for late-night slots filed under the previous day, and is still
+ * tighter than a weekly schedule, so a show that slipped by one is caught.
+ */
+export function matchesAirDate(at: Date, airDate: Date) {
+  const offset = at.getTime() - airDate.getTime()
+  return offset >= -24 * HOUR_MS && offset <= 48 * HOUR_MS
+}
+
 /**
  * Folds every provider's answer into the one we store, by `EXACT_SOURCES` order.
  *
@@ -45,14 +63,20 @@ const exactSourcesSql = Prisma.join(EXACT_SOURCES.map((s) => Prisma.sql`${s}::"A
  * show often needs both to be fully dated. The slot is *not* merged field by
  * field — `time` and `timezone` only mean something together, so they travel as
  * a pair from the best provider that has one.
+ *
+ * `airDates` maps "season:number" to TMDB's date. An instant that contradicts it
+ * is dropped before the precedence applies, so the next provider still gets its
+ * say, and an episode nobody can date falls through to the slot.
  */
-export function mergeAirTimes(providers: readonly ProviderAirTimes[]) {
+export function mergeAirTimes(providers: readonly ProviderAirTimes[], airDates: ReadonlyMap<string, Date>) {
   const ranked = [...providers].sort((a, b) => EXACT_SOURCES.indexOf(a.source) - EXACT_SOURCES.indexOf(b.source))
   const instants = new Map<string, ExactInstant>()
   let airs: ShowAirTimes['airs'] = null
   for (const provider of ranked) {
     airs ??= provider.airs
     for (const [key, at] of provider.firstAired) {
+      const airDate = airDates.get(key)
+      if (airDate && !matchesAirDate(at, airDate)) continue
       if (!instants.has(key)) instants.set(key, { at, source: provider.source })
     }
   }

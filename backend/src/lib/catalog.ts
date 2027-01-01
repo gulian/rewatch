@@ -93,7 +93,12 @@ export async function syncShowAirTimes(tmdbId: number) {
     tvmaze.getShowAirTimes(tmdbId).then((air) => (air ? { ...air, source: 'TVMAZE' as const } : null)),
   ])
   const providers = answers.filter((a): a is ProviderAirTimes => a !== null)
-  const { airs, instants, answered } = mergeAirTimes(providers)
+  const dated = await prisma.episode.findMany({
+    where: { showTmdbId: tmdbId, airDate: { not: null } },
+    select: { season: true, number: true, airDate: true },
+  })
+  const airDates = new Map(dated.map((e) => [`${e.season}:${e.number}`, e.airDate!]))
+  const { airs, instants, answered } = mergeAirTimes(providers, airDates)
 
   // The slot obeys the same rule `answered` enforces on the instants: a provider
   // that did not answer says nothing about it either. Writing null whenever the
