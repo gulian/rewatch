@@ -99,8 +99,21 @@ export type LibraryShow = {
 }
 
 export type ShowDetail = Show & { episodes: Episode[] }
-export type ShowUser = { follow: Follow | null; rating: number | null; isFavorite: boolean; watchedEpisodeIds: number[] }
-export type MovieUser = { watchedAts: string[]; watchlistState: FollowState | null; rating: number | null; isFavorite: boolean }
+export type Watch = { id: number; watchedAt: string }
+export type ShowUser = {
+  follow: Follow | null
+  rating: number | null
+  isFavorite: boolean
+  watchedEpisodeIds: number[]
+  watches: (Watch & { episodeId: number })[]
+}
+export type MovieUser = {
+  watchedAts: string[]
+  watches: Watch[]
+  watchlistState: FollowState | null
+  rating: number | null
+  isFavorite: boolean
+}
 
 export type Stats = {
   totalMinutes: number

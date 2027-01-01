@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useShow, useShowUser, useTracking } from '../api/hooks'
-import type { Episode, FollowState } from '../api/types'
+import type { Episode, FollowState, Watch } from '../api/types'
 import CastSection from '../components/CastSection'
 import { Poster } from '../components/Poster'
 import StateMenu from '../components/StateMenu'
+import WatchDatesSheet from '../components/WatchDatesSheet'
 import { Spinner, Stars } from '../components/ui'
-import { calendarDate, clockTime, frDate, initial, posterColor, tmdbImage } from '../lib/format'
+import { calendarDate, clockTime, epCode, frDate, initial, pastDay, posterColor, tmdbImage } from '../lib/format'
 import { hasAired, knownAirInstant } from '../lib/airing'
 import { buzz } from '../lib/haptics'
 
@@ -21,11 +22,15 @@ function SeasonBlock({
   season,
   episodes,
   watched,
+  watchesByEpisode,
+  onOpenWatches,
   showId,
 }: {
   season: number
   episodes: Episode[]
   watched: Set<number>
+  watchesByEpisode: Map<number, Watch[]>
+  onOpenWatches: (episode: Episode) => void
   showId: number
 }) {
   const { t } = useTranslation()
@@ -61,6 +66,8 @@ function SeasonBlock({
           {episodes.map((e) => {
             const future = !hasAired(e)
             const seen = watched.has(e.id)
+            const watches = watchesByEpisode.get(e.id) ?? []
+            const lastWatch = watches.at(-1)
             // Date and time have to come from the same source: a 22:00 US
             // broadcast is the next day at 04:00 in Europe, so pairing the
             // local clock with `airDate` would print a pair that never
@@ -83,6 +90,15 @@ function SeasonBlock({
                       {at ? `${frDate(at)} · ${clockTime(at)}` : frDate(calendarDate(e.airDate))}
                     </div>
                   )}
+                  {lastWatch && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWatches(e)}
+                      className="text-accent -mb-1.5 block py-1.5 text-[11.5px] font-bold"
+                    >
+                      {t('show.watchedOn', { date: pastDay(lastWatch.watchedAt) })}
+                    </button>
+                  )}
                 </div>
                 {future ? (
                   <div className="text-dim border-border flex-none rounded-[7px] border-[1.5px] px-2 py-1 text-[10px] font-extrabold tracking-wider uppercase">
@@ -92,6 +108,9 @@ function SeasonBlock({
                   <button
                     type="button"
                     onClick={() => {
+                      // Unchecking clears every viewing, so with several of them
+                      // the tap shows the list instead of erasing it.
+                      if (watches.length > 1) return onOpenWatches(e)
                       buzz()
                       tracking.mutate({
                         method: seen ? 'delete' : 'post',
@@ -142,7 +161,18 @@ export default function ShowDetail() {
   const { data: user } = useShowUser(showId)
   const tracking = useTracking()
 
+  const [openEpisode, setOpenEpisode] = useState<Episode | null>(null)
+
   const watched = useMemo(() => new Set(user?.watchedEpisodeIds ?? []), [user])
+  const watchesByEpisode = useMemo(() => {
+    const map = new Map<number, Watch[]>()
+    for (const w of user?.watches ?? []) {
+      const list = map.get(w.episodeId)
+      if (list) list.push(w)
+      else map.set(w.episodeId, [w])
+    }
+    return map
+  }, [user])
   const seasons = useMemo(() => {
     const map = new Map<number, Episode[]>()
     for (const e of show?.episodes ?? []) map.set(e.season, [...(map.get(e.season) ?? []), e])
@@ -157,6 +187,7 @@ export default function ShowDetail() {
   const followState = user?.follow?.state ?? null
   const isFavorite = user?.isFavorite ?? false
   const backdrop = tmdbImage(show.backdropPath, 'w780')
+  const openWatches = openEpisode ? (watchesByEpisode.get(openEpisode.id) ?? []) : []
 
   return (
     <div className="mx-auto flex min-h-full max-w-2xl flex-col pb-8">
@@ -304,9 +335,25 @@ export default function ShowDetail() {
       {/* Seasons */}
       <div className="flex flex-col gap-2.5 px-4 pt-5">
         {seasons.map(([season, eps]) => (
-          <SeasonBlock key={season} season={season} episodes={eps} watched={watched} showId={showId} />
+          <SeasonBlock
+            key={season}
+            season={season}
+            episodes={eps}
+            watched={watched}
+            watchesByEpisode={watchesByEpisode}
+            onOpenWatches={setOpenEpisode}
+            showId={showId}
+          />
         ))}
       </div>
+
+      {openEpisode && openWatches.length > 0 && (
+        <WatchDatesSheet
+          title={[epCode(openEpisode.season, openEpisode.number), openEpisode.name].filter(Boolean).join(' · ')}
+          watches={openWatches}
+          onClose={() => setOpenEpisode(null)}
+        />
+      )}
     </div>
   )
 }

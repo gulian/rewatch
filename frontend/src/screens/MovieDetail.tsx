@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMovie, useMovieUser, useTracking } from '../api/hooks'
 import CastSection from '../components/CastSection'
 import { Poster } from '../components/Poster'
 import StateMenu from '../components/StateMenu'
+import WatchDatesSheet from '../components/WatchDatesSheet'
 import { Spinner, Stars } from '../components/ui'
 import { calendarDate, frDate, initial, posterColor, runtimeLabel, tmdbImage } from '../lib/format'
 import { buzz } from '../lib/haptics'
@@ -16,11 +18,13 @@ export default function MovieDetail() {
   const { data: movie, isLoading } = useMovie(movieId)
   const { data: user } = useMovieUser(movieId)
   const tracking = useTracking()
+  const [datesOpen, setDatesOpen] = useState(false)
 
   if (isLoading || !movie) return <Spinner />
 
-  const watchCount = user?.watchedAts.length ?? 0
-  const firstWatch = user?.watchedAts[0]
+  const watches = user?.watches ?? []
+  const watchCount = watches.length
+  const lastWatch = watches.at(-1)
   const backdrop = tmdbImage(movie.backdropPath, 'w780')
 
   return (
@@ -90,17 +94,16 @@ export default function MovieDetail() {
 
       {/* Watched / rewatch / watchlist actions */}
       <div className="flex gap-2 px-5 pt-4">
-        {watchCount > 0 ? (
+        {lastWatch ? (
           <>
             <button
               type="button"
-              // One tap undoes one viewing, never the whole history: this button
-              // is labelled like a status, sits next to a ×N counter, and had no
-              // confirmation, so it silently erased every rewatch of the film.
-              onClick={() => tracking.mutate({ method: 'delete', path: `/api/movies/${movieId}/watch?scope=last` })}
+              // Labelled like a status, so a tap must not erase anything: it
+              // opens the viewings, where each one is fixed or deleted by name.
+              onClick={() => setDatesOpen(true)}
               className="bg-accent text-ink flex flex-1 items-center justify-center gap-1.75 rounded-xl px-1 py-2.75 text-[13px] font-extrabold"
             >
-              {firstWatch ? t('movie.watchedOn', { date: frDate(firstWatch) }) : '✓'}
+              {t('movie.watchedOn', { date: frDate(lastWatch.watchedAt) })}
             </button>
             <button
               type="button"
@@ -168,6 +171,10 @@ export default function MovieDetail() {
           <div className="mb-2 text-[14.5px] font-extrabold">{t('movie.synopsis')}</div>
           <div className="text-soft text-[13.5px] leading-relaxed">{movie.overview}</div>
         </div>
+      )}
+
+      {datesOpen && watchCount > 0 && (
+        <WatchDatesSheet title={movie.title} watches={watches} onClose={() => setDatesOpen(false)} />
       )}
     </div>
   )

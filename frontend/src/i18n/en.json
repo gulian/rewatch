@@ -111,7 +111,15 @@
     "castMore": "Show all ({{count}})",
     "castLess": "Show less",
     "synopsis": "Synopsis",
-    "addForLater": "+ For later"
+    "addForLater": "+ For later",
+    "watchedOn": "Watched on {{date}}"
+  },
+  "watches": {
+    "title": "Viewings",
+    "date": "Viewing date",
+    "delete": "Delete",
+    "save": "Save",
+    "duplicate": "A viewing already exists at that date and time."
   },
   "movie": {
     "watchedOn": "✓ Watched on {{date}}",

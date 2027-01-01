@@ -50,6 +50,28 @@ export const frDate = (d: string | Date, opts: Intl.DateTimeFormatOptions = { da
  */
 export const calendarDate = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`)
 
+/** The viewer's local day of an instant, as `<input type="date">` wants it. */
+export const inputDay = (d: string | Date) => {
+  const at = new Date(d)
+  return [String(at.getFullYear()).padStart(4, '0'), String(at.getMonth() + 1).padStart(2, '0'), String(at.getDate()).padStart(2, '0')].join('-')
+}
+
+/** Moves an instant to another local day at the same local time, never past now. */
+export function withDay(d: string, day: string) {
+  const at = new Date(d)
+  const [year, month, date] = day.split('-').map(Number)
+  at.setFullYear(year, month - 1, date)
+  return new Date(Math.min(at.getTime(), Date.now()))
+}
+
+/** A past day, with the year only when it is not the current one. */
+export const pastDay = (d: string) =>
+  frDate(d, {
+    day: 'numeric',
+    month: 'short',
+    ...(new Date(d).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+  })
+
 /**
  * Clock time of an absolute instant, in the viewer's own zone — the only zone
  * they can plan around. `hour12` is left to the locale.

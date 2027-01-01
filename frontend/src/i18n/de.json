@@ -111,7 +111,15 @@
     "castMore": "Alle anzeigen ({{count}})",
     "castLess": "Weniger anzeigen",
     "synopsis": "Handlung",
-    "addForLater": "+ Für später"
+    "addForLater": "+ Für später",
+    "watchedOn": "Gesehen am {{date}}"
+  },
+  "watches": {
+    "title": "Sichtungen",
+    "date": "Datum der Sichtung",
+    "delete": "Löschen",
+    "save": "Speichern",
+    "duplicate": "Zu diesem Datum und dieser Uhrzeit gibt es bereits einen Eintrag."
   },
   "movie": {
     "watchedOn": "✓ Gesehen am {{date}}",
