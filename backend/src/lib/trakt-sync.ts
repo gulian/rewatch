@@ -4,8 +4,46 @@
 import { prisma } from './prisma.js'
 import { cacheMovie, cacheShow } from './catalog.js'
 import { TmdbError } from './tmdb.js'
-import { apiPost, getHistory, getHistorySince, getLastActivities, getRatings, getWatchlist } from './trakt.js'
+import { apiPost, getHistory, getHistoryBetween, getHistorySince, getLastActivities, getRatings, getWatchlist } from './trakt.js'
 import { FollowState, Prisma } from '../generated/prisma/client.js'
+
+// ——— Per-user ordering and pacing ———
+
+const queues = new Map<number, Promise<unknown>>()
+
+/**
+ * Runs a user's Trakt exchanges one after the other. A date fix has to find the
+ * play the check-in before it just sent, and a pull must not read the history
+ * halfway through a fix, so order matters across all of them.
+ */
+function enqueue<T>(userId: number, task: () => Promise<T>): Promise<T> {
+  const run = (queues.get(userId) ?? Promise.resolve()).then(task, task)
+  queues.set(userId, run)
+  const release = () => {
+    if (queues.get(userId) === run) queues.delete(userId)
+  }
+  run.then(release, release)
+  return run
+}
+
+// Trakt allows one POST per second per user.
+const POST_GAP_MS = 1100
+const nextPostAt = new Map<number, number>()
+
+async function pacedPost<T>(userId: number, path: string, body: unknown): Promise<T> {
+  const now = Date.now()
+  const slot = Math.max(now, nextPostAt.get(userId) ?? 0)
+  nextPostAt.set(userId, slot + POST_GAP_MS)
+  if (slot > now) await new Promise((r) => setTimeout(r, slot - now))
+  return apiPost<T>(userId, path, body)
+}
+
+// Bumped before a viewing is re-dated or deleted here. A pull already running
+// holds a history from before the change and would bring the old date back.
+const watchChanges = new Map<number, number>()
+export function noteWatchChange(userId: number): void {
+  watchChanges.set(userId, (watchChanges.get(userId) ?? 0) + 1)
+}
 
 // An entry Trakt knows about but TMDB doesn't (deleted or merged entry).
 type SkippedItem = { kind: 'show' | 'movie'; tmdbId: number; title?: string }
@@ -265,7 +303,7 @@ export function runTraktExport(jobId: number, userId: number): Promise<void> {
       }
     }
 
-    // POST rate limit is 1/s: chunk large pushes and pace them.
+    // Chunk large pushes: pacedPost spaces them out.
     const showPayload = [...shows.entries()].map(([tmdb, seasons]) => ({
       ids: { tmdb },
       seasons: [...seasons.entries()].map(([number, eps]) => ({ number, episodes: eps })),
@@ -276,10 +314,9 @@ export function runTraktExport(jobId: number, userId: number): Promise<void> {
 
     let added = { episodes: 0, movies: 0 }
     for (let i = 0; i < chunks.length; i++) {
-      const res = await apiPost<{ added: { episodes: number; movies: number } }>(userId, '/sync/history', chunks[i])
+      const res = await pacedPost<{ added: { episodes: number; movies: number } }>(userId, '/sync/history', chunks[i])
       added = { episodes: added.episodes + (res.added?.episodes ?? 0), movies: added.movies + (res.added?.movies ?? 0) }
       await setProgress(jobId, 'push', i + 1, chunks.length)
-      if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, 1100))
     }
 
     return { pushed: added, skipped, candidates: pushCount }
@@ -296,7 +333,13 @@ const dayOf = (d: Date | string) => new Date(d).toISOString().slice(0, 10)
  * watermark. First call after connecting just sets the baseline: the full
  * backfill is the import's job.
  */
-export async function runTraktPull(userId: number): Promise<{ episodes: number; movies: number } | { skipped: string }> {
+export function runTraktPull(userId: number): Promise<PullResult> {
+  return enqueue(userId, () => pull(userId))
+}
+
+type PullResult = { episodes: number; movies: number } | { skipped: string }
+
+async function pull(userId: number): Promise<PullResult> {
   const account = await prisma.traktAccount.findUnique({ where: { userId } })
   if (!account?.mirrorEnabled) return { skipped: 'mirror_disabled' }
 
@@ -318,6 +361,9 @@ export async function runTraktPull(userId: number): Promise<{ episodes: number; 
   if (latest <= since.getTime()) return { skipped: 'up_to_date' }
 
   const pullStartedAt = new Date()
+  const changesAtStart = watchChanges.get(userId)
+  // Leaves the watermark alone, so the next pull covers the same window again.
+  const outdated = () => watchChanges.get(userId) !== changesAtStart
   const history = await getHistorySince(userId, since)
 
   // Cache unknown shows/movies, then insert with a same-day dedupe: our own
@@ -349,6 +395,7 @@ export async function runTraktPull(userId: number): Promise<{ episodes: number; 
         },
       })
       if (existing) continue
+      if (outdated()) return { skipped: 'history_changed' }
       await prisma.watchEvent.create({ data: { userId, episodeId: ep.id, watchedAt } })
       await prisma.follow.upsert({
         where: { userId_showTmdbId: { userId, showTmdbId } },
@@ -373,6 +420,7 @@ export async function runTraktPull(userId: number): Promise<{ episodes: number; 
         },
       })
       if (existing) continue
+      if (outdated()) return { skipped: 'history_changed' }
       await prisma.watchEvent.create({ data: { userId, movieId: movieTmdbId, watchedAt } })
       movies++
     }
@@ -388,7 +436,14 @@ type MirrorItem =
   | { kind: 'episode'; showTmdbId: number; season: number; number: number; watchedAt?: Date }
   | { kind: 'movie'; movieTmdbId: number; watchedAt?: Date }
 
-/** Bulk variant: one aggregated payload (POSTs are rate-limited to 1/s). */
+function itemBody(item: MirrorItem) {
+  const watched = item.watchedAt ? { watched_at: item.watchedAt.toISOString() } : {}
+  return item.kind === 'episode'
+    ? { shows: [{ ids: { tmdb: item.showTmdbId }, seasons: [{ number: item.season, episodes: [{ number: item.number, ...watched }] }] }] }
+    : { movies: [{ ids: { tmdb: item.movieTmdbId }, ...watched }] }
+}
+
+/** Bulk variant: one aggregated payload. */
 export function mirrorBulkToTrakt(
   userId: number,
   showTmdbId: number,
@@ -396,7 +451,7 @@ export function mirrorBulkToTrakt(
   action: 'add' | 'remove',
   watchedAt?: Date,
 ): void {
-  void (async () => {
+  enqueue(userId, async () => {
     const account = await prisma.traktAccount.findUnique({ where: { userId } })
     if (!account?.mirrorEnabled || episodes.length === 0) return
     const bySeason = new Map<number, { number: number; watched_at?: string }[]>()
@@ -405,10 +460,10 @@ export function mirrorBulkToTrakt(
       list.push({ number: e.number, ...(watchedAt ? { watched_at: watchedAt.toISOString() } : {}) })
       bySeason.set(e.season, list)
     }
-    await apiPost(userId, action === 'add' ? '/sync/history' : '/sync/history/remove', {
+    await pacedPost(userId, action === 'add' ? '/sync/history' : '/sync/history/remove', {
       shows: [{ ids: { tmdb: showTmdbId }, seasons: [...bySeason.entries()].map(([number, eps]) => ({ number, episodes: eps })) }],
     })
-  })().catch((err) => {
+  }).catch((err) => {
     console.warn(`trakt bulk mirror failed (user ${userId}):`, err instanceof Error ? err.message : err)
   })
 }
@@ -418,17 +473,91 @@ export function mirrorBulkToTrakt(
  * Fire-and-forget by design: a Trakt hiccup must never break a check-in.
  */
 export function mirrorToTrakt(userId: number, action: 'add' | 'remove', item: MirrorItem): void {
-  void (async () => {
+  enqueue(userId, async () => {
     const account = await prisma.traktAccount.findUnique({ where: { userId } })
     if (!account?.mirrorEnabled) return
     const path = action === 'add' ? '/sync/history' : '/sync/history/remove'
-    const watched = item.watchedAt ? { watched_at: item.watchedAt.toISOString() } : {}
-    const body =
-      item.kind === 'episode'
-        ? { shows: [{ ids: { tmdb: item.showTmdbId }, seasons: [{ number: item.season, episodes: [{ number: item.number, ...watched }] }] }] }
-        : { movies: [{ ids: { tmdb: item.movieTmdbId }, ...watched }] }
-    await apiPost(userId, path, body)
-  })().catch((err) => {
+    await pacedPost(userId, path, itemBody(item))
+  }).catch((err) => {
     console.warn(`trakt mirror failed (user ${userId}):`, err instanceof Error ? err.message : err)
   })
+}
+
+const DAY_MS = 86_400_000
+
+type ChangedWatch = {
+  id: number
+  watchedAt: Date
+  episodeId: number | null
+  movieId: number | null
+  episode: { showTmdbId: number; season: number; number: number } | null
+}
+
+/**
+ * Carries a re-dated viewing over to Trakt, or a deleted one when `newDate` is
+ * null. Removing by title would clear every play of it there, so the play is
+ * looked up and removed by its own history id. A play that can't be found is
+ * left alone. The new date goes in before the old one comes out: a failure in
+ * between leaves a duplicate on Trakt, never a loss.
+ */
+export function mirrorWatchChange(userId: number, old: ChangedWatch, newDate: Date | null): void {
+  enqueue(userId, async () => {
+    const account = await prisma.traktAccount.findUnique({ where: { userId } })
+    if (!account?.mirrorEnabled) return
+    const playId = await findPlay(userId, old)
+    if (playId === null) return
+
+    if (newDate) {
+      const item: MirrorItem = old.episode
+        ? { kind: 'episode', ...old.episode, watchedAt: newDate }
+        : { kind: 'movie', movieTmdbId: old.movieId!, watchedAt: newDate }
+      const res = await pacedPost<{ added?: { episodes?: number; movies?: number } }>(userId, '/sync/history', itemBody(item))
+      if (!res.added?.episodes && !res.added?.movies) throw new Error('trakt did not add the new date')
+    }
+
+    const remove = () => pacedPost(userId, '/sync/history/remove', { ids: [playId] })
+    await remove().catch(remove)
+  }).catch((err) => {
+    console.warn(`trakt date mirror failed (user ${userId}):`, err instanceof Error ? err.message : err)
+  })
+}
+
+/** History id of the Trakt play behind one of our viewings: same title, same UTC day, closest time. */
+async function findPlay(userId: number, watch: ChangedWatch): Promise<number | null> {
+  const day = dayOf(watch.watchedAt)
+  const dayStart = new Date(day)
+  const history = await getHistoryBetween(
+    userId,
+    new Date(dayStart.getTime() - DAY_MS),
+    new Date(dayStart.getTime() + 2 * DAY_MS),
+  )
+  const distance = (h: { watched_at: string }, at: Date) => Math.abs(new Date(h.watched_at).getTime() - at.getTime())
+  const [play] = history
+    .filter((h) => {
+      if (dayOf(h.watched_at) !== day) return false
+      if (!watch.episode) return h.type === 'movie' && h.movie?.ids.tmdb === watch.movieId
+      return (
+        h.type === 'episode' &&
+        h.show?.ids.tmdb === watch.episode.showTmdbId &&
+        h.episode?.season === watch.episode.season &&
+        h.episode.number === watch.episode.number
+      )
+    })
+    .sort((a, b) => distance(a, watch.watchedAt) - distance(b, watch.watchedAt))
+  // Ids are 64-bit on Trakt's side: one that JSON rounded would name another play.
+  if (!play || !Number.isSafeInteger(play.id)) return null
+
+  // Trakt may hold fewer plays of that day than we do. One that sits closer to
+  // another of our viewings belongs to that viewing.
+  const others = await prisma.watchEvent.findMany({
+    where: {
+      userId,
+      id: { not: watch.id },
+      ...(watch.episodeId ? { episodeId: watch.episodeId } : { movieId: watch.movieId }),
+      watchedAt: { gte: dayStart, lt: new Date(dayStart.getTime() + DAY_MS) },
+    },
+    select: { watchedAt: true },
+  })
+  if (others.some((o) => distance(play, o.watchedAt) < distance(play, watch.watchedAt))) return null
+  return play.id
 }

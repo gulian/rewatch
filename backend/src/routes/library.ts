@@ -297,10 +297,10 @@ export default async function libraryRoutes(app: FastifyInstance) {
       prisma.favorite.findUnique({
         where: { userId_target_targetRef: { userId, target: 'SHOW', targetRef: params.data.id } },
       }),
-      prisma.watchEvent.groupBy({
-        by: ['episodeId'],
+      prisma.watchEvent.findMany({
         where: { userId, episode: { showTmdbId: params.data.id } },
-        _count: true,
+        orderBy: { watchedAt: 'asc' },
+        select: { id: true, watchedAt: true, episodeId: true },
       }),
     ])
 
@@ -308,7 +308,8 @@ export default async function libraryRoutes(app: FastifyInstance) {
       follow,
       rating: rating?.value ?? null,
       isFavorite: favorite !== null,
-      watchedEpisodeIds: watched.map((w) => w.episodeId),
+      watchedEpisodeIds: [...new Set(watched.map((w) => w.episodeId))],
+      watches: watched,
     }
   })
 
@@ -368,7 +369,7 @@ export default async function libraryRoutes(app: FastifyInstance) {
       prisma.watchEvent.findMany({
         where: { userId, movieId: params.data.id },
         orderBy: { watchedAt: 'asc' },
-        select: { watchedAt: true },
+        select: { id: true, watchedAt: true },
       }),
       prisma.movieWatchlistEntry.findUnique({
         where: { userId_movieTmdbId: { userId, movieTmdbId: params.data.id } },
@@ -383,6 +384,7 @@ export default async function libraryRoutes(app: FastifyInstance) {
 
     return {
       watchedAts: events.map((e) => e.watchedAt),
+      watches: events,
       watchlistState: entry?.state ?? null,
       rating: rating?.value ?? null,
       isFavorite: favorite !== null,

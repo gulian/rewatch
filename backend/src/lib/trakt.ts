@@ -148,6 +148,7 @@ export async function apiGetAll<T>(userId: number, path: string, onPage?: (page:
 
 export type TraktIds = { trakt?: number; tmdb?: number; imdb?: string; tvdb?: number }
 export type TraktHistoryItem = {
+  id: number
   watched_at: string
   type: 'episode' | 'movie'
   episode?: { season: number; number: number; ids: TraktIds }
@@ -171,6 +172,12 @@ export const getHistory = (userId: number, onPage?: (p: number, t: number) => vo
   apiGetAll<TraktHistoryItem>(userId, '/sync/history', onPage)
 export const getHistorySince = (userId: number, since: Date) =>
   apiGetAll<TraktHistoryItem>(userId, `/sync/history?start_at=${encodeURIComponent(since.toISOString())}`)
+/** Plays from `from` to `to`, both inclusive UTC days: this is the documented filter format. */
+export const getHistoryBetween = (userId: number, from: Date, to: Date) =>
+  apiGetAll<TraktHistoryItem>(
+    userId,
+    `/sync/history?start_at=${from.toISOString().slice(0, 10)}&end_at=${to.toISOString().slice(0, 10)}`,
+  )
 export const getLastActivities = (userId: number) =>
   apiGet<{ episodes?: { watched_at?: string }; movies?: { watched_at?: string } }>(userId, '/sync/last_activities')
 export const getRatings = (userId: number) => apiGetAll<TraktRatingItem>(userId, '/sync/ratings')

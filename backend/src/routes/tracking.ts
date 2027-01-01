@@ -2,15 +2,33 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../lib/prisma.js'
-import { mirrorBulkToTrakt, mirrorToTrakt } from '../lib/trakt-sync.js'
+import { mirrorBulkToTrakt, mirrorToTrakt, mirrorWatchChange, noteWatchChange } from '../lib/trakt-sync.js'
 import { getMovieCached, getShowCached } from '../lib/catalog.js'
-import { FollowState } from '../generated/prisma/client.js'
+import { FollowState, Prisma } from '../generated/prisma/client.js'
 
 const idParam = z.object({ id: z.coerce.number().int().positive() })
 
 // Unwatching defaults to clearing the title, which is what the checkbox surfaces
 // mean. `last` is for the rewatch counter: it undoes one viewing, not the history.
 const scopeQuery = z.object({ scope: z.enum(['all', 'last']).default('all') })
+
+// A viewing can't be in the future; the slack absorbs a client clock running fast.
+const CLOCK_SKEW_MS = 60_000
+const OLDEST_WATCH = new Date('1900-01-01')
+const redateBody = z.object({
+  watchedAt: z.iso
+    .datetime({ offset: true })
+    .transform((s) => new Date(s))
+    .refine((d) => d >= OLDEST_WATCH && d.getTime() <= Date.now() + CLOCK_SKEW_MS),
+})
+const watchWithTitle = {
+  id: true,
+  watchedAt: true,
+  episodeId: true,
+  movieId: true,
+  episode: { select: { showTmdbId: true, season: true, number: true } },
+} as const
+
 const followBody = z.object({
   state: z.enum(FollowState).optional(),
 })
@@ -223,6 +241,46 @@ export default async function trackingRoutes(app: FastifyInstance) {
       mirrorToTrakt(userId, 'remove', { kind: 'movie', movieTmdbId: params.data.id })
     }
     return { ok: true, deleted, remaining }
+  })
+
+  // ——— One viewing: fix its date, or delete it alone ———
+
+  app.patch('/api/watches/:id', { preHandler: app.requireAuth }, async (request, reply) => {
+    const params = idParam.safeParse(request.params)
+    const body = redateBody.safeParse(request.body)
+    if (!params.success || !body.success) return reply.code(400).send({ error: 'invalid_input' })
+    const userId = request.user!.id
+    const { watchedAt } = body.data
+
+    const watch = await prisma.watchEvent.findFirst({ where: { id: params.data.id, userId }, select: watchWithTitle })
+    if (!watch) return reply.code(404).send({ error: 'not_found' })
+    if (watch.watchedAt.getTime() === watchedAt.getTime()) return { ok: true }
+
+    noteWatchChange(userId)
+    try {
+      const updated = await prisma.watchEvent.updateMany({ where: { id: watch.id, userId }, data: { watchedAt } })
+      if (updated.count === 0) return reply.code(404).send({ error: 'not_found' })
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')
+        return reply.code(409).send({ error: 'duplicate_watch' })
+      throw err
+    }
+    mirrorWatchChange(userId, watch, watchedAt)
+    return { ok: true }
+  })
+
+  app.delete('/api/watches/:id', { preHandler: app.requireAuth }, async (request, reply) => {
+    const params = idParam.safeParse(request.params)
+    if (!params.success) return reply.code(400).send({ error: 'invalid_id' })
+    const userId = request.user!.id
+
+    const watch = await prisma.watchEvent.findFirst({ where: { id: params.data.id, userId }, select: watchWithTitle })
+    if (!watch) return reply.code(404).send({ error: 'not_found' })
+
+    noteWatchChange(userId)
+    const deleted = await prisma.watchEvent.deleteMany({ where: { id: watch.id, userId } })
+    if (deleted.count > 0) mirrorWatchChange(userId, watch, null)
+    return { ok: true }
   })
 
   app.put('/api/movies/:id/watchlist', { preHandler: app.requireAuth }, async (request, reply) => {
