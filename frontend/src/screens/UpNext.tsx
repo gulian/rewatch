@@ -7,7 +7,7 @@ import { api } from '../api/client'
 import type { WatchlistShow } from '../api/types'
 import { Poster } from '../components/Poster'
 import { CheckButton, ProgressBar, ScreenTitle } from '../components/ui'
-import { airTimeLabel, epCode, frDate, runtimeLabel } from '../lib/format'
+import { airTimeLabel, calendarDate, epCode, frDate, runtimeLabel } from '../lib/format'
 import { knownAirInstant } from '../lib/airing'
 import { detectPlatform, isStandalone } from '../lib/install'
 
@@ -320,7 +320,7 @@ export default function UpNext() {
                   <Poster path={m.posterPath} title={m.title} size="w185" className="aspect-[2/3] w-full rounded-[13px] text-lg" />
                   <div className="truncate text-xs font-semibold lg:text-[12.5px]">{m.title}</div>
                   <div className="text-dim -mt-1 text-[11px]">
-                    {[m.releaseDate ? frDate(m.releaseDate, { year: 'numeric' }) : null, runtimeLabel(m.runtime)]
+                    {[m.releaseDate ? frDate(calendarDate(m.releaseDate), { year: 'numeric' }) : null, runtimeLabel(m.runtime)]
                       .filter(Boolean)
                       .join(' · ')}
                   </div>

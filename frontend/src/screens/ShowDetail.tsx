@@ -7,7 +7,7 @@ import CastSection from '../components/CastSection'
 import { Poster } from '../components/Poster'
 import StateMenu from '../components/StateMenu'
 import { Spinner, Stars } from '../components/ui'
-import { clockTime, frDate, initial, posterColor, tmdbImage } from '../lib/format'
+import { calendarDate, clockTime, frDate, initial, posterColor, tmdbImage } from '../lib/format'
 import { hasAired, knownAirInstant } from '../lib/airing'
 import { buzz } from '../lib/haptics'
 
@@ -80,7 +80,7 @@ function SeasonBlock({
                   </div>
                   {e.airDate && (
                     <div className="text-dim mt-0.5 text-[11px] font-semibold">
-                      {at ? `${frDate(at)} · ${clockTime(at)}` : frDate(e.airDate)}
+                      {at ? `${frDate(at)} · ${clockTime(at)}` : frDate(calendarDate(e.airDate))}
                     </div>
                   )}
                 </div>

@@ -44,6 +44,13 @@ export const frDate = (d: string | Date, opts: Intl.DateTimeFormatOptions = { da
   new Intl.DateTimeFormat(locale(), opts).format(new Date(d))
 
 /**
+ * A bare calendar date (`airDate`, `releaseDate`) as local midnight. These
+ * serialise as UTC midnight, which is still the day before west of UTC, so they
+ * must never reach `new Date()` or `frDate()` directly.
+ */
+export const calendarDate = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`)
+
+/**
  * Clock time of an absolute instant, in the viewer's own zone — the only zone
  * they can plan around. `hour12` is left to the locale.
  *

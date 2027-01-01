@@ -4,7 +4,7 @@ import { useCalendar } from '../api/hooks'
 import type { CalendarEpisode } from '../api/types'
 import { Poster } from '../components/Poster'
 import { ScreenTitle, Spinner } from '../components/ui'
-import { calendarDayLabel, clockTime, epCode, frDate } from '../lib/format'
+import { calendarDate, calendarDayLabel, clockTime, epCode, frDate } from '../lib/format'
 import { knownAirInstant } from '../lib/airing'
 
 /** The day an instant falls on for the viewer, in the same shape as the group keys. */
@@ -47,7 +47,7 @@ export default function Calendar() {
       ) : (
         <div className="flex flex-col gap-5 px-4 pt-3.5 pb-4 lg:max-w-3xl lg:px-8">
           {[...groups.entries()].map(([day, eps]) => {
-            const { label, sub, today, daysUntil } = calendarDayLabel(new Date(`${day}T00:00:00`))
+            const { label, sub, today, daysUntil } = calendarDayLabel(calendarDate(day))
             return (
               <div key={day} className="flex flex-col gap-2.25">
                 <div className="flex items-baseline gap-2 px-1">

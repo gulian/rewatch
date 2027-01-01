@@ -5,7 +5,7 @@ import CastSection from '../components/CastSection'
 import { Poster } from '../components/Poster'
 import StateMenu from '../components/StateMenu'
 import { Spinner, Stars } from '../components/ui'
-import { frDate, initial, posterColor, runtimeLabel, tmdbImage } from '../lib/format'
+import { calendarDate, frDate, initial, posterColor, runtimeLabel, tmdbImage } from '../lib/format'
 import { buzz } from '../lib/haptics'
 
 export default function MovieDetail() {
@@ -68,7 +68,7 @@ export default function MovieDetail() {
           <div className="text-[23px] leading-tight font-extrabold">{movie.title}</div>
           <div className="text-muted text-[12.5px] font-semibold">
             {[
-              movie.releaseDate ? frDate(movie.releaseDate, { year: 'numeric' }) : null,
+              movie.releaseDate ? frDate(calendarDate(movie.releaseDate), { year: 'numeric' }) : null,
               movie.genres.slice(0, 2).join(', '),
               runtimeLabel(movie.runtime),
             ]
